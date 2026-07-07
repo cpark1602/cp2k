@@ -28,7 +28,7 @@ MODULE colvar_methods
         plane_def_vec, plane_distance_colvar_id, plane_plane_angle_colvar_id, &
         population_colvar_id, qparm_colvar_id, reaction_path_colvar_id, ring_puckering_colvar_id, &
         rmsd_colvar_id, rotation_colvar_id, torsion_colvar_id, u_colvar_id, xyz_diag_colvar_id, &
-        xyz_outerdiag_colvar_id
+        xyz_outerdiag_colvar_id, voronoiipz_colvar_id ! my code
    USE constraint_fxd,                  ONLY: check_fixed_atom_cns_colv
    USE cp_log_handling,                 ONLY: cp_get_default_logger,&
                                               cp_logger_get_default_io_unit,&
@@ -101,6 +101,9 @@ MODULE colvar_methods
    IMPLICIT NONE
    PRIVATE
 
+   ! my code
+   INTEGER :: i, j, n
+
    CHARACTER(len=*), PARAMETER, PRIVATE :: moduleN = 'colvar_methods'
    REAL(KIND=dp), PRIVATE, PARAMETER    :: tolerance_acos = 1.0E-5_dp
 
@@ -143,7 +146,9 @@ CONTAINS
       INTEGER, DIMENSION(:), POINTER                     :: iatms
       INTEGER, DIMENSION(:, :), POINTER                  :: p_bounds
       LOGICAL                                            :: check, use_mixed_energy
-      LOGICAL, DIMENSION(26)                             :: my_subsection
+! * my code      LOGICAL, DIMENSION(26)                             :: my_subsection
+      LOGICAL, DIMENSION(27)                             :: my_subsection
+
       REAL(dp), DIMENSION(:), POINTER                    :: s1, wei, weights
       REAL(dp), DIMENSION(:, :), POINTER                 :: p_range, s1v
       REAL(KIND=dp), DIMENSION(1)                        :: my_val
@@ -153,7 +158,7 @@ CONTAINS
       TYPE(enumeration_type), POINTER                    :: enum
       TYPE(keyword_type), POINTER                        :: keyword
       TYPE(section_type), POINTER                        :: section
-      TYPE(section_vals_type), POINTER :: acid_hyd_dist_section, acid_hyd_shell_section, &
+      TYPE(section_vals_type), POINTER :: voronoiipz_section, acid_hyd_dist_section, acid_hyd_shell_section, &
          angle_section, colvar_subsection, combine_section, coordination_section, dfunct_section, &
          distance_from_path_section, distance_section, frame_section, gyration_section, &
          HBP_section, hydronium_dist_section, hydronium_shell_section, mindist_section, &
@@ -181,6 +186,9 @@ CONTAINS
       hydronium_shell_section => section_vals_get_subs_vals(colvar_section, "HYDRONIUM_SHELL", i_rep_section=icol)
       hydronium_dist_section => section_vals_get_subs_vals(colvar_section, "HYDRONIUM_DISTANCE", i_rep_section=icol)
       acid_hyd_dist_section => section_vals_get_subs_vals(colvar_section, "ACID_HYDRONIUM_DISTANCE", i_rep_section=icol)
+      ! * my code
+      voronoiipz_section => section_vals_get_subs_vals(colvar_section, "VORONOIIPZ", i_rep_section=icol)
+
       acid_hyd_shell_section &
          => section_vals_get_subs_vals(colvar_section, "ACID_HYDRONIUM_SHELL", i_rep_section=icol)
       reaction_path_section => section_vals_get_subs_vals(colvar_section, "REACTION_PATH", i_rep_section=icol, &
@@ -239,6 +247,8 @@ CONTAINS
       CALL section_vals_get(acid_hyd_dist_section, explicit=my_subsection(24))
       CALL section_vals_get(acid_hyd_shell_section, explicit=my_subsection(25))
       CALL section_vals_get(hydronium_dist_section, explicit=my_subsection(26))
+      ! * my code
+      CALL section_vals_get(voronoiipz_section, explicit=my_subsection(27))
 
       ! Only one colvar can be present
       CPASSERT(COUNT(my_subsection) == 1)
@@ -1065,6 +1075,22 @@ CONTAINS
                                      colvar%hydronium_dist_param%n_hydrogens, &
                                      colvar%hydronium_dist_param%i_oxygens, &
                                      colvar%hydronium_dist_param%i_hydrogens)
+
+      ! my code
+      ELSE IF (my_subsection(27)) THEN
+         ! 1. Initialize base object and allocate memory via colvar_create
+         CALL colvar_create(colvar, voronoiipz_colvar_id)
+         
+         ! 2. Check if the section pointer from Line 188 actually exists
+         IF (ASSOCIATED(voronoiipz_section)) THEN
+            ! If it is safe, call your reader
+            CALL read_voronoiipz_colvars(voronoiipz_section, colvar)
+         ELSE
+            ! If it is dead, print a clean warning to the screen instead of crashing!
+            WRITE(*,*) "ERROR: voronoiipz_section is NULL at index:", icol
+         END IF
+
+      ! ----
       END IF
       CALL colvar_setup(colvar)
 
@@ -1079,8 +1105,13 @@ CONTAINS
                '----------------------------------------------------------------------'
             WRITE (iw, '( A,I8)') ' COLVARS| COLVAR INPUT INDEX: ', icol
          END IF
-         ! Colvar Description
+         ! my code Colvar Description
          SELECT CASE (colvar%type_id)
+         !! * Keep it clean - only print statements here!
+         CASE (voronoiipz_colvar_id)
+            WRITE (iw, '(A, F18.10)') " VORONOI-IPZ VALUE: ", colvar%ss
+            WRITE (iw, '(A, I6)')     "         GRID NRX: ", colvar%voronoiipz_params%nrx
+         !! ----
          CASE (angle_colvar_id)
             WRITE (iw, '( A,T57,3I8)') ' COLVARS| ANGLE          >>> '//tag, &
                colvar%angle_param%i_at_angle
@@ -1335,6 +1366,43 @@ CONTAINS
                   ' Puckering Angle', &
                   colvar%ring_puckering_param%iq
             END IF
+
+
+!! my code Unpack and initialize the VoronoiIPZ collective variable parameters
+!     CASE (voronoiipz_colvar_id)
+!        ALLOCATE(colvar%voronoiipz_params)
+!        
+!        ! Unpack structural integer settings
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%LAMBDA", i_val=colvar%voronoiipz_params%lambda)
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%ZIDX", i_val=colvar%voronoiipz_params%zidx)
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%NRX", i_val=colvar%voronoiipz_params%nrx)
+!        
+!        ! Unpack real coefficients
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%ZMID", r_val=colvar%voronoiipz_params%zmid)
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%D_0", r_val=colvar%voronoiipz_params%d0)
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%D_1", r_val=colvar%voronoiipz_params%d1)
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%D_2", r_val=colvar%voronoiipz_params%d2)
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%D_3", r_val=colvar%voronoiipz_params%d3)
+!        
+!        ! Extract atom tracking arrays
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%GROUPA", i_vals=colvar%voronoiipz_params%group_a)
+!        CALL section_vals_val_get(colvar_section, "VORONOIIPZ%GROUPB", i_vals=colvar%voronoiipz_params%group_b)
+!
+!        ! Construct the internal pairwise mappings
+!        colvar%voronoiipz_params%n_pairs = SIZE(colvar%voronoiipz_params%group_a) * SIZE(colvar%voronoiipz_params%group_b)
+!        ALLOCATE(colvar%voronoiipz_params%pair_i0(colvar%voronoiipz_params%n_pairs))
+!        ALLOCATE(colvar%voronoiipz_params%pair_i1(colvar%voronoiipz_params%n_pairs))
+!        
+!        n = 0
+!        do i = 1, SIZE(colvar%voronoiipz_params%group_a)
+!           do j = 1, SIZE(colvar%voronoiipz_params%group_b)
+!              n = n + 1
+!              colvar%voronoiipz_params%pair_i0(n) = colvar%voronoiipz_params%group_a(i)
+!              colvar%voronoiipz_params%pair_i1(n) = colvar%voronoiipz_params%group_b(j)
+!           end do
+!        end do
+!        ! ------------------------------------------------------------------------------
+
          CASE (mindist_colvar_id)
             WRITE (iw, '( A)') ' COLVARS| CONDITIONED DISTANCE>> '
             WRITE (iw, '( A,T71,I10)') (' COLVARS| COND.DISTANCE  >>> DISTANCE FROM '//tag, &
@@ -1665,6 +1733,12 @@ CONTAINS
       END IF
       ! Initialize the content of the derivative
       colvar%dsdr = 0.0_dp
+
+! my code
+      WRITE(*,*) "DEBUG: ENTERING COLVAR_EVAL_MOL_F, TYPE ID IS: ", colvar%type_id
+      ! CALL flush(6)
+!----      
+
       SELECT CASE (colvar%type_id)
       CASE (dist_colvar_id)
          CALL dist_colvar(colvar, cell, particles=particles)
@@ -1720,6 +1794,10 @@ CONTAINS
       CASE (HBP_colvar_id)
          !!! FIXME this is rubbish at the moment as we have no force to be computed on this
          CALL HBP_colvar(colvar, cell, particles=particles)
+      ! my code
+      CASE (voronoiipz_colvar_id)
+         !CALL colvar_eval_voronoiipz(colvar, cell, particle_set, local_particles)
+         CALL colvar_eval_voronoiipz(colvar, cell, particles) 
       CASE DEFAULT
          CPABORT("")
       END SELECT
@@ -1808,6 +1886,16 @@ CONTAINS
          CALL ring_puckering_colvar(colvar, cell, subsys=subsys)
       CASE (mindist_colvar_id)
          CALL mindist_colvar(colvar, cell, subsys=subsys)
+
+      ! my code === YOUR NEW COLVAR HOOK ===
+      CASE (voronoiipz_colvar_id)
+         ! Make sure you pass the arguments expected by your routine
+         ! CALL colvar_eval_voronoiipz(colvar, cell, subsys%particles%as_array())
+         !CALL colvar_eval_voronoiipz(colvar, cell, subsys=subsys)
+         CALL colvar_eval_voronoiipz(colvar, cell, particle_set=subsys%particles%els)
+
+
+
       CASE DEFAULT
          CPABORT("")
       END SELECT
@@ -6111,4 +6199,291 @@ CONTAINS
 
    END SUBROUTINE HBP_colvar
 
+!     +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+!     NATIVE CP2K INTEGRATION: COLVAR_VORONOIIPZ EVALUATION
+!     +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+!  SUBROUTINE colvar_eval_voronoiipz(colvar, cell, particle_set, local_particles)
+  SUBROUTINE colvar_eval_voronoiipz(colvar, cell, particle_set)
+    USE cell_types,                      ONLY: cell_type, pbc
+    USE colvar_types,                    ONLY: colvar_type
+    USE particle_types,                  ONLY: particle_type
+    USE kinds,                           ONLY: dp
+
+    IMPLICIT NONE
+    TYPE(colvar_type), POINTER               :: colvar
+    TYPE(cell_type), POINTER                 :: cell
+    ! TYPE(cp_subsys_type), POINTER            :: subsys
+    ! TYPE(particle_type), DIMENSION(:), INTENT(IN) :: particle_set
+    ! 1. Declare it as a pointer array, but DO NOT use INTENT(IN) on pointers
+    TYPE(particle_type), POINTER       :: particle_set(:)
+
+    ! 2. Point it directly to the elements array using the pointer assignment operator (=>)
+    !particle_set => subsys%particles%els
+
+    INTEGER                                  :: i, j, k, n, i0, i1, zidx, num_atomsa, num_atomso, idx_a
+    INTEGER                                  :: nrx, lambda, d_in
+    REAL(KIND=dp)                            :: d0, d1, d2, d3, zmid, ion_z, buf, fk
+    REAL(KIND=dp), DIMENSION(3)              :: r0, r1, r_ij, dd
+    REAL(KIND=dp)                            :: dist_mod
+    ! cutoff for voronoiipz parameter
+    REAL(KIND=dp) :: rcut
+
+    ! Dynamically allocated evaluation matrices matching PLUMED arrays
+    REAL(KIND=dp), ALLOCATABLE, DIMENSION(:)   :: nnexp, nnexpnorm, charge, charget
+    ! REAL(KIND=dp), ALLOCATABLE, DIMENSION(:,:) :: c, distABinvmod
+    REAL(KIND=dp), ALLOCATABLE, DIMENSION(:) :: c, distABinvmod
+    ! REAL(KIND=dp), ALLOCATABLE, DIMENSION(:,:,:) :: distAB
+    REAL(KIND=dp), ALLOCATABLE, DIMENSION(:,:) :: distAB
+
+ 
+    !REAL(KIND=dp) :: dsdr_tmp(SIZE(colvar%dsdr, 1), SIZE(colvar%dsdr, 2))
+    REAL(KIND=dp), ALLOCATABLE, DIMENSION(:,:) :: dsdr_tmp
+    ! Initialize the temporary array to zero
+
+    ! 1. Extract CV-specific configuration parameters mapped from input_cp2k
+    zidx       = colvar%voronoiipz_params%zidx ! 1=X, 2=Y, 3=Z format (Fortran index shift)
+    nrx        = colvar%voronoiipz_params%nrx
+    lambda     = colvar%voronoiipz_params%lambda
+    zmid       = colvar%voronoiipz_params%zmid
+    d0         = colvar%voronoiipz_params%d0
+    d1         = colvar%voronoiipz_params%d1
+    d2         = colvar%voronoiipz_params%d2
+    d3         = colvar%voronoiipz_params%d3
+
+    num_atomsa = SIZE(colvar%voronoiipz_params%group_a)
+    num_atomso = num_atomsa - nrx
+    n          = SIZE(particle_set)
+
+    ! 2. Initialize memory
+    ! ALLOCATE(nnexp(n), nnexpnorm(n), charge(num_atomsa), charget(num_atomsa))
+    ALLOCATE(nnexp(n), nnexpnorm(n), charge(n), charget(n))
+
+    !ALLOCATE(c(num_atomsa, n), distABinvmod(num_atomsa, n))
+    ALLOCATE(c(colvar%voronoiipz_params%n_pairs))
+    ! ALLOCATE(distAB(num_atomsa, n, 3))
+    ALLOCATE(distAB(colvar%voronoiipz_params%n_pairs, 3))
+    ALLOCATE(distABinvmod(colvar%voronoiipz_params%n_pairs))
+    ALLOCATE(dsdr_tmp(SIZE(colvar%dsdr, 1), SIZE(colvar%dsdr, 2)))
+
+    nnexpnorm = 0.0_dp
+    charge    = 0.0_dp
+    charget   = 0.0_dp
+    c         = 0.0_dp
+    ion_z     = 0.0_dp
+    colvar%dsdr = 0.0_dp  ! CP2K collective variable derivatives array (3, NumAtoms)
+    rcut = 4.836862_dp    ! cutoff for voronoiipz parameter
+
+    ! 3. LOOP 1: Distance calculation and normalization building
+    !$OMP PARALLEL DO PRIVATE(i, i0, i1, r0, r1, r_ij, dist_mod)
+    do i = 1, colvar%voronoiipz_params%n_pairs
+       i0 = colvar%voronoiipz_params%pair_i0(i) ! Map to group A global index
+       i1 = colvar%voronoiipz_params%pair_i1(i) ! Map to group B global index
+
+       r0 = particle_set(i0)%r
+       r1 = particle_set(i1)%r
+
+       r_ij = pbc(r0, r1, cell)
+       dist_mod = SQRT(SUM(r_ij**2))
+
+       ! distAB(i0, i1, :) = r_ij
+       ! distABinvmod(i0, i1) = 1.0_dp / MAX(dist_mod, 1.0E-12_dp)
+       ! nnexp(i) = EXP(REAL(lambda, dp) * dist_mod)
+       ! !$OMP CRITICAL(voronoi_norm_update)
+       ! nnexpnorm(i1) = nnexpnorm(i1) + nnexp(i)
+       ! !$OMP END CRITICAL(voronoi_norm_update)
+
+       ! CHANGE THESE LINES TO INDEX BY i:
+       distAB(i, :) = r_ij
+       distABinvmod(i) = 1.0_dp / MAX(dist_mod, 1.0E-12_dp)
+
+       WRITE(*,*) "DEBUG: distAB: ",r0, r1, r_ij
+
+       ! >>> ADD THE CUTOFF FILTER HERE <<<
+       if (dist_mod > rcut) then
+          nnexp(i) = 0.0_dp
+       else
+          nnexp(i) = EXP(REAL(lambda, dp) * dist_mod)
+       end if
+
+       nnexp(i) = EXP(REAL(lambda, dp) * dist_mod)
+       !$OMP CRITICAL(voronoi_norm_update)
+       nnexpnorm(i1) = nnexpnorm(i1) + nnexp(i)
+       !$OMP END CRITICAL(voronoi_norm_update)
+    end do
+    !$OMP END PARALLEL DO
+
+    ! 4. LOOP 2: Compute local unshifted charges
+    !$OMP PARALLEL DO PRIVATE(i, i0, i1)
+    do i = 1, colvar%voronoiipz_params%n_pairs
+       i0 = colvar%voronoiipz_params%pair_i0(i)
+       i1 = colvar%voronoiipz_params%pair_i1(i)
+       !c(i0, i1) = nnexp(i) / MAX(nnexpnorm(i1), 1.0E-12_dp)
+       !!$OMP CRITICAL(voronoi_charge_update)
+       !charget(i0) = charget(i0) + c(i0, i1)
+       !!$OMP END CRITICAL(voronoi_charge_update)
+       c(i) = nnexp(i) / MAX(nnexpnorm(i1), 1.0E-12_dp)
+    
+       !$OMP CRITICAL(voronoi_charge_update)
+       charget(i0) = charget(i0) + c(i)
+       !$OMP END CRITICAL(voronoi_charge_update)
+       WRITE(*,*) "DEBUG: c(i): ",i, c(i)
+    end do
+    !$OMP END PARALLEL DO
+    ! charge = charget
+    charge(:) = charget(:)
+
+    WRITE(*,*) "DEBUG: charge: ", charge 
+    ! 5. LOOP 2.5: Shift charges & absolute distance metric execution
+    do j = 1, num_atomsa
+       i0 = colvar%voronoiipz_params%group_a(j)
+
+       !if (j == num_atomso) then
+       !   charge(j) = charge(j) - d1
+       !else if (j == num_atomso + 1) then
+       !   charge(j) = charge(j) - d2
+       !else if (j == num_atomso + 2) then
+       !   charge(j) = charge(j) - d3
+       !else
+       !   charge(j) = charge(j) - d0
+       !end if
+
+       if (j == num_atomso) then
+          charge(i0) = charge(i0) - d1
+       else if (j == num_atomso + 1) then
+          charge(i0) = charge(i0) - d2
+       else if (j == num_atomso + 2) then
+          charge(i0) = charge(i0) - d3
+       else
+          charge(i0) = charge(i0) - d0
+       end if
+
+       ! Update using charge(i0) instead of charge(j)
+       WRITE(*,*) "DEBUG: ion_z", ion_z, ABS(particle_set(i0)%r(zidx)), charge(i0)
+       ion_z = ion_z + ABS(particle_set(i0)%r(zidx) - zmid) * (charge(i0)**2)
+       
+       if ((particle_set(i0)%r(zidx) - zmid) >= 0.0_dp) then
+          colvar%dsdr(zidx, i0) = colvar%dsdr(zidx, i0) + (charge(i0)**2)
+       else
+          colvar%dsdr(zidx, i0) = colvar%dsdr(zidx, i0) - (charge(i0)**2)
+       end if
+
+    end do
+
+    ! 6. LOOP 4: Double loop analytical force gradients mapping back to CP2K atoms
+    dsdr_tmp = 0.0_dp
+
+    !$OMP PARALLEL DO PRIVATE(i, k, i0, i1, d_in, fk, buf, dd)
+    do i = 1, colvar%voronoiipz_params%n_pairs
+       i0 = colvar%voronoiipz_params%pair_i0(i)
+       i1 = colvar%voronoiipz_params%pair_i1(i)
+
+       do k = 1, num_atomsa
+          idx_a = colvar%voronoiipz_params%group_a(k)
+          if (i0 == idx_a) then
+             d_in = 1
+          else
+             d_in = 0
+          end if
+
+          !fk = REAL(lambda, dp) * c(idx_a, i1) * (REAL(d_in, dp) - c(i0, i1))
+          fk = REAL(lambda, dp) * c(i) * (REAL(d_in, dp) - c(i))
+          if (charge(i0) > 0.0_dp .AND. i0 < num_atomso) then
+             buf = 2.0_dp * ABS(particle_set(i0)%r(zidx) - zmid) * charge(i0) * fk
+          else
+             buf = 0.0_dp
+          end if
+
+          !dd = buf * distABinvmod(idx_a, i1) * distAB(idx_a, i1, :)
+          dd = buf * distABinvmod(i) * distAB(i, :)
+          ! * my code
+          ! colvar%dsdr(:, i1) = colvar%dsdr(:, i1) + dd
+          ! colvar%dsdr(:, idx_a)  = colvar%dsdr(:, idx_a)  - dd
+          !$OMP CRITICAL(voronoi_dsdr_update)
+          dsdr_tmp(:, i1) = dsdr_tmp(:, i1) + dd
+          dsdr_tmp(:, idx_a)  = dsdr_tmp(:, idx_a)  - dd
+          !$OMP END CRITICAL(voronoi_dsdr_update)
+
+          WRITE(*,*) "DEBUG: dsdr_tmp(:, idx_a): ",idx_a, dsdr_tmp(:, idx_a)
+          WRITE(*,*) "DEBUG: dsdr_tmp(:, i1): ", i1, dsdr_tmp(:, i1)
+
+       end do
+    end do
+    !$OMP END PARALLEL DO
+    colvar%dsdr = colvar%dsdr + dsdr_tmp
+
+    colvar%ss = ion_z ! Assign final updated collective variable value to CP2K tracking
+    WRITE(*,*) "DEBUG: INSIDE READ_VORONOIIPZ_COLVARS colvar%ss!", ion_z
+
+    DEALLOCATE(nnexp, nnexpnorm, charge, charget, c, distABinvmod, distAB, dsdr_tmp)
+  END SUBROUTINE colvar_eval_voronoiipz
+
+
+SUBROUTINE read_voronoiipz_colvars(voronoiipz_section, colvar)
+    TYPE(section_vals_type), POINTER         :: voronoiipz_section
+    TYPE(colvar_type), POINTER               :: colvar
+    
+    ! --- Local Variable Declarations ---
+    INTEGER, DIMENSION(:), POINTER           :: temp_array
+    INTEGER                                  :: i, j, n
+
+    ! >>> SAFETY ALLOCATION GUARD <<<
+    IF (.NOT. ASSOCIATED(colvar%voronoiipz_params)) THEN
+       ALLOCATE (colvar%voronoiipz_params)
+    END IF
+
+    ! Read scalar values
+    CALL section_vals_val_get(voronoiipz_section, "LAMBDA", i_val=colvar%voronoiipz_params%lambda)
+    CALL section_vals_val_get(voronoiipz_section, "ZIDX", i_val=colvar%voronoiipz_params%zidx)
+    CALL section_vals_val_get(voronoiipz_section, "NRX", i_val=colvar%voronoiipz_params%nrx)
+    CALL section_vals_val_get(voronoiipz_section, "ZMID", r_val=colvar%voronoiipz_params%zmid)
+    CALL section_vals_val_get(voronoiipz_section, "D_0", r_val=colvar%voronoiipz_params%d0)
+    CALL section_vals_val_get(voronoiipz_section, "D_1", r_val=colvar%voronoiipz_params%d1)
+    CALL section_vals_val_get(voronoiipz_section, "D_2", r_val=colvar%voronoiipz_params%d2)
+    CALL section_vals_val_get(voronoiipz_section, "D_3", r_val=colvar%voronoiipz_params%d3)
+
+    ! Read arrays (GROUPA)
+    NULLIFY(temp_array)
+    CALL section_vals_val_get(voronoiipz_section, "GROUPA", i_vals=temp_array)
+    IF (ASSOCIATED(temp_array)) THEN
+       ALLOCATE(colvar%voronoiipz_params%group_a(SIZE(temp_array)))
+       colvar%voronoiipz_params%group_a(:) = temp_array(:)
+    END IF
+
+    ! Read arrays (GROUPB)
+    NULLIFY(temp_array)
+    CALL section_vals_val_get(voronoiipz_section, "GROUPB", i_vals=temp_array)
+    IF (ASSOCIATED(temp_array)) THEN
+       ALLOCATE(colvar%voronoiipz_params%group_b(SIZE(temp_array)))
+       colvar%voronoiipz_params%group_b(:) = temp_array(:)
+    END IF
+
+    ! ==========================================================================
+    ! >>> INTEGRATED PAIRWISE MAPPING CONSTRUCTION BLOCK <<<
+    ! ==========================================================================
+    !IF (ALLOCATED(colvar%voronoiipz_params%group_a) .AND. ALLOCATED(colvar%voronoiipz_params%group_b)) THEN
+    IF (ASSOCIATED(colvar%voronoiipz_params%group_a) .AND. ASSOCIATED(colvar%voronoiipz_params%group_b)) THEN
+       
+       ! Calculate total pairs
+       colvar%voronoiipz_params%n_pairs = SIZE(colvar%voronoiipz_params%group_a) * SIZE(colvar%voronoiipz_params%group_b)
+       
+       ! Allocate mapping lookup vectors
+       ALLOCATE(colvar%voronoiipz_params%pair_i0(colvar%voronoiipz_params%n_pairs))
+       ALLOCATE(colvar%voronoiipz_params%pair_i1(colvar%voronoiipz_params%n_pairs))
+       
+       ! Populate pairwise grids
+       n = 0
+       do i = 1, SIZE(colvar%voronoiipz_params%group_a)
+          do j = 1, SIZE(colvar%voronoiipz_params%group_b)
+             n = n + 1
+             colvar%voronoiipz_params%pair_i0(n) = colvar%voronoiipz_params%group_a(i)
+             colvar%voronoiipz_params%pair_i1(n) = colvar%voronoiipz_params%group_b(j)
+          end do
+       end do
+       
+    ELSE
+       colvar%voronoiipz_params%n_pairs = 0
+    END IF
+
+END SUBROUTINE read_voronoiipz_colvars
+   
 END MODULE colvar_methods
