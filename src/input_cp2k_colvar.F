@@ -231,7 +231,6 @@ CONTAINS
       CALL section_add_subsection(section, subsection)
       CALL section_release(subsection)
 
-      ! * my line
       CALL create_voronoiipz_section(subsection)
       CALL section_add_subsection(section, subsection)
       CALL section_release(subsection)
@@ -2305,9 +2304,6 @@ CONTAINS
    END SUBROUTINE create_colvar_ring_puckering_section
 
 ! **************************************************************************************************
-
-! * my code
-! **************************************************************************************************
 !> \brief Creates the VORONOIIPZ collective variable input section
 !> \param section the section to create
 ! **************************************************************************************************
@@ -2364,13 +2360,12 @@ CONTAINS
       CALL section_add_keyword(section, keyword)
       CALL keyword_release(keyword)
 
-! my code
      CALL keyword_create(keyword, __LOCATION__, name="GROUPA", &
           description="Atom indices for group A", &
           usage="GROUPA 1 2 3", &
           repeats=.TRUE., &
           n_var=-1, &
-          type_of_var=integer_t)  ! <--- CRITICAL: Tells CP2K this is an expandable array
+          type_of_var=integer_t) 
      CALL section_add_keyword(section, keyword)
      CALL keyword_release(keyword)
 
@@ -2379,10 +2374,9 @@ CONTAINS
           usage="GROUPB 4 5 6", &
           repeats=.TRUE., &
           n_var=-1, &
-          type_of_var=integer_t)  ! <--- CRITICAL: Do the same for group B
+          type_of_var=integer_t)
      CALL section_add_keyword(section, keyword)
      CALL keyword_release(keyword)
-! -----
 
       CALL keyword_create(keyword, __LOCATION__, name="NRX", &
                        description="Grid descriptor integer for region scaling.", &
@@ -2393,6 +2387,5 @@ CONTAINS
       CALL keyword_release(keyword)
 
    END SUBROUTINE create_voronoiipz_section
-! my code
 
 END MODULE input_cp2k_colvar

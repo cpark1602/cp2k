@@ -225,7 +225,7 @@ MODULE colvar_types
    END TYPE acid_hyd_dist_colvar_type
 
 
-! my code **************************************************************************************************
+! **************************************************************************************************
    TYPE voronoiipz_parameters_type
       INTEGER, DIMENSION(:), POINTER :: group_a => NULL()
       INTEGER, DIMENSION(:), POINTER :: group_b => NULL()
@@ -241,7 +241,7 @@ MODULE colvar_types
       REAL(KIND=dp)                  :: d3 = 0.0_dp
       REAL(KIND=dp)                  :: zmid = 0.0_dp
    END TYPE voronoiipz_parameters_type
-! my code **************************************************************************************************
+! **************************************************************************************************
 
 
 ! **************************************************************************************************
@@ -507,7 +507,6 @@ CONTAINS
          ALLOCATE (colvar%ring_puckering_param)
       CASE (mindist_colvar_id)
          ALLOCATE (colvar%mindist_param)
-      ! my code
       CASE (voronoiipz_colvar_id)
          ALLOCATE (colvar%voronoiipz_params)
          ! Initialize any primitive scalar parameters to default values if needed
@@ -515,7 +514,6 @@ CONTAINS
          colvar%voronoiipz_params%zidx   = 3
          NULLIFY (colvar%voronoiipz_params%group_a)
          NULLIFY (colvar%voronoiipz_params%group_b)
-      ! ----
       CASE (no_colvar_id)
          ! Do nothing
       CASE DEFAULT
@@ -989,25 +987,13 @@ CONTAINS
             END DO
          END DO
       
-      ! * my code
       CASE (voronoiipz_colvar_id)
-         !! 2. Combine group_a and group_b into the setup list
-         !ALLOCATE(list(SIZE(colvar%voronoiipz_params%group_a) + SIZE(colvar%voronoiipz_params%group_b)))
-         !list(1:SIZE(colvar%voronoiipz_params%group_a)) = colvar%voronoiipz_params%group_a(:)
-         !list(SIZE(colvar%voronoiipz_params%group_a)+1:SIZE(list)) = colvar%voronoiipz_params%group_b(:)
-
          colvar%use_points = .FALSE.
-
          ! 1. Combine group_a and group_b into the setup list
          ALLOCATE(list(SIZE(colvar%voronoiipz_params%group_a) + SIZE(colvar%voronoiipz_params%group_b)))
          list(1:SIZE(colvar%voronoiipz_params%group_a)) = colvar%voronoiipz_params%group_a(:)
          list(SIZE(colvar%voronoiipz_params%group_a)+1:SIZE(list)) = colvar%voronoiipz_params%group_b(:)
-
-         ! 2. >>> THE GOLDEN TICKET <<<
-         ! Tell CP2K how large to allocate the core internal tracking arrays
          colvar%n_atom_s = SIZE(list) 
-      ! ----
-
          
       END SELECT
 
@@ -1385,17 +1371,8 @@ CONTAINS
             DEALLOCATE (colvar%mindist_param%k_coord_to)
          END IF
          DEALLOCATE (colvar%mindist_param)
-!       ! * my code
-!       CASE (voronoiipz_colvar_id)
-!          ! Tell CP2K how many atoms are tracked in this collective variable
-!          ! by allocating its internal index mapping trackers if present.
-!          IF (.NOT. ASSOCIATED(colvar%id_atoms)) THEN
-!             ALLOCATE (colvar%id_atoms(SIZE(colvar%voronoiipz_params%group_a) + &
-!                                       SIZE(colvar%voronoiipz_params%group_b)))
-!             colvar%id_atoms(:) = 0
-!          END IF
-          CASE (voronoiipz_colvar_id)
-         ! Clean up and deallocate custom pointers for VoronoiIPZ
+
+      CASE (voronoiipz_colvar_id)
          IF (ASSOCIATED(colvar%voronoiipz_params%group_a)) THEN
             DEALLOCATE (colvar%voronoiipz_params%group_a)
          END IF
@@ -1438,11 +1415,9 @@ CONTAINS
       CALL colvar_clone_points(colvar_out, colvar_in, my_offset)
       IF (colvar_in%use_points) my_offset = 0
       SELECT CASE (colvar_out%type_id)
-      ! * mycode
       CASE (voronoiipz_colvar_id)
          ! 1. Allocate the container structure on the cloned object
          ALLOCATE (colvar_out%voronoiipz_params)
-         
          ! 2. Copy over the scalar variables
          colvar_out%voronoiipz_params%lambda = colvar_in%voronoiipz_params%lambda
          colvar_out%voronoiipz_params%zidx   = colvar_in%voronoiipz_params%zidx
@@ -1452,7 +1427,6 @@ CONTAINS
          colvar_out%voronoiipz_params%d1     = colvar_in%voronoiipz_params%d1
          colvar_out%voronoiipz_params%d2     = colvar_in%voronoiipz_params%d2
          colvar_out%voronoiipz_params%d3     = colvar_in%voronoiipz_params%d3
-
          ! 3. Deep-copy the allocated tracking arrays if present
          IF (ASSOCIATED(colvar_in%voronoiipz_params%group_a)) THEN
             ALLOCATE (colvar_out%voronoiipz_params%group_a(SIZE(colvar_in%voronoiipz_params%group_a)))
@@ -1463,7 +1437,6 @@ CONTAINS
             ALLOCATE (colvar_out%voronoiipz_params%group_b(SIZE(colvar_in%voronoiipz_params%group_b)))
             colvar_out%voronoiipz_params%group_b(:) = colvar_in%voronoiipz_params%group_b(:)
          END IF
-      !----
 
       CASE (dist_colvar_id)
          colvar_out%dist_param%i_at = colvar_in%dist_param%i_at + my_offset
